@@ -1549,7 +1549,10 @@ class SilenceTab(PhaseTab):
     def __init__(self, main_window):
         super().__init__(
             main_window, 5, "Silence Remover",
-            "Trim leading and trailing silence from samples.",
+            "Trim leading and trailing silence from one-shots. <b>Careful with loops:</b> "
+            "an offbeat hi-hat or snare loop starts with silence on purpose, and trimming "
+            "either end changes the loop length. Files that look like loops (a BPM or "
+            "'loop' in the name or folder) are left unticked — check the last column.",
             apply_label="Trim Selected",
             finds="samples with silence at the start or end",
             help_text=(
@@ -1563,7 +1566,8 @@ class SilenceTab(PhaseTab):
         )
 
     def build_table(self):
-        table = FindingsTable(["Path", "File", "Lead silence", "Trail silence", "Savings", "Size"])
+        table = FindingsTable(["Path", "File", "Lead silence", "Trail silence", "Savings",
+                               "Size", "Likely loop? (left unticked)"])
         return table
 
     def row_builder(self, f):
@@ -1572,8 +1576,10 @@ class SilenceTab(PhaseTab):
         trail = f.extra.get("trail", 0.0)
         lead_s  = f"{lead:.2f}s"  if lead  >= config.SILENCE_MIN_DURATION else "—"
         trail_s = f"{trail:.2f}s" if trail >= config.SILENCE_MIN_DURATION else "—"
+        hint = f.extra.get("loop_hint", "")
         return [folder, name, lead_s, trail_s,
-                core.format_bytes(f.savings_bytes), size]
+                core.format_bytes(f.savings_bytes), size,
+                f"Yes, {hint}: silence may be on purpose" if hint else ""]
 
     def scan_fn(self):
         base     = self.main_window.base_dir
@@ -2734,12 +2740,28 @@ class MainWindow(QMainWindow):
         # --- Splitter: tabs on top, log on bottom ---
         splitter = QSplitter(Qt.Orientation.Vertical)
 
+        # Ordered by how often they're used (folder markers + cache on the USB,
+        # 2026-12): 1–3 every time new samples arrive, 4–7 only when needed.
+        routine = QLabel(
+            "<b>Every run:</b>&nbsp; 1. Sync &nbsp;→&nbsp; 2. Wav Format &nbsp;→&nbsp; "
+            "3. Name Cleanup"
+            f"<span style='{HINT_STYLE}'>&nbsp;&nbsp;&nbsp;·&nbsp;&nbsp;&nbsp;"
+            "<b>As needed:</b>&nbsp; 4–7</span>"
+        )
+        routine.setToolTip(
+            "1–3 are the routine after adding samples: copy them to the USB, convert to "
+            "48 kHz / 16-bit WAV, then fix names the S-4 can't show (BPM labels, long or "
+            "non-ASCII names).\n4–7 are occasional clean-ups — use them when you need them."
+        )
+        routine.setStyleSheet("padding: 2px 4px;")
+        layout.addWidget(routine)
+
         self.tabs = QTabWidget()
         self.tabs.addTab(SyncTab(self),         "1. Sync")
         self.tabs.addTab(Phase1Tab(self),       "2. Wav Format")
-        self.tabs.addTab(SilenceTab(self),      "3. Silence Remover")
-        self.tabs.addTab(FileCleanupTab(self),  "4. File Cleanup")
-        self.tabs.addTab(NameCleanupTab(self),  "5. Name Cleanup")
+        self.tabs.addTab(NameCleanupTab(self),  "3. Name Cleanup")
+        self.tabs.addTab(SilenceTab(self),      "4. Silence Remover")
+        self.tabs.addTab(FileCleanupTab(self),  "5. File Cleanup")
         self.tabs.addTab(StereoMonoTab(self),   "6. Fake Stereo to Mono")
         self.tabs.addTab(Phase6Tab(self),       "7. BPM Detection")
         # SyncTab (index 0) is always enabled; processing tabs need a loaded drive

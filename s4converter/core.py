@@ -1174,6 +1174,28 @@ def detect_silence_bounds(path: Path,
     return (lead, trail)
 
 
+_LOOP_BPM_RE = re.compile(r'(?<!\d)(\d{2,3})\s?bpm', re.IGNORECASE)
+
+
+def loop_hint(path: Path, base_dir: Optional[Path] = None) -> str:
+    """Why this file is probably a loop ("" if it doesn't look like one).
+
+    Loops keep their silence on purpose: an offbeat hi-hat starts with silence,
+    and trimming either end changes the loop length so it drifts off the grid.
+    """
+    m = _LOOP_BPM_RE.search(path.stem)
+    if m and 60 <= int(m.group(1)) <= 220:
+        return f"{m.group(1)} BPM in name"
+    if "loop" in path.stem.lower():
+        return "'loop' in name"
+    for parent in path.parents:
+        if base_dir is not None and parent == base_dir:
+            break
+        if "loop" in parent.name.lower():
+            return f"in '{parent.name}' folder"
+    return ""
+
+
 def scan_phase_5(base_dir: Path, cache: ProbeCache, only_new: bool = False,
                  progress_cb: Optional[Callable[[int, int], None]] = None,
                  file_cb: Optional[Callable[[str], None]] = None,
@@ -1217,13 +1239,16 @@ def scan_phase_5(base_dir: Path, cache: ProbeCache, only_new: bool = False,
             continue
         trimmed = max(0.0, duration - lead - trail)
         savings = int(stat.st_size * (lead + trail) / duration) if duration > 0 else 0
+        hint = loop_hint(path, base_dir)
         findings.append(Finding(
             phase=5, path=path,
             reason=f"Lead {lead:.2f}s  Trail {trail:.2f}s",
             current=f"{duration:.2f}s",
             target=f"~{trimmed:.2f}s",
             savings_bytes=savings,
-            extra={"lead": lead, "trail": trail, "duration": duration},
+            # Likely loops start unticked: their silence is usually intentional
+            selected=not hint,
+            extra={"lead": lead, "trail": trail, "duration": duration, "loop_hint": hint},
         ))
         folder_has_findings.add(path.parent)
     for folder in {p.parent for p in candidates} - folder_has_findings:

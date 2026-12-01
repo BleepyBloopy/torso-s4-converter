@@ -71,3 +71,9 @@ def test_path_column_takes_spare_width(win):
     from PyQt6.QtWidgets import QHeaderView
     col = t.table.columns.index("Path")
     assert t.table.horizontalHeader().sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch
+
+
+def test_tabs_ordered_routine_first(win):
+    titles = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    assert titles == ["1. Sync", "2. Wav Format", "3. Name Cleanup", "4. Silence Remover",
+                      "5. File Cleanup", "6. Fake Stereo to Mono", "7. BPM Detection"]
