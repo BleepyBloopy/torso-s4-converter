@@ -11,6 +11,9 @@
 - **Sync tab — 🗑 Delete Old USB Copies button** — deletes the USB files of the checked DELETED rows (plus their `._` AppleDouble sidecars), clears them from the tracker, and removes folders left empty. The confirmation breaks the selection down by old-copy state. **Copy Selected now only copies** — it used to silently delete checked DELETED rows too.
 - **Sync tab — clearer toolbar** — two rows: `⚡ Sync + Convert` (with an inline "= ① Scan → ② Copy all → Wav Format scan" caption) and the Setup buttons on top; the same steps as individual buttons (`① Scan → ② Copy Selected`, Delete, Select All/None) below, all with matching button sizes. Every button has a tooltip explaining what it does and how it relates to Sync + Convert.
 
+### Developer
+- **Test suite + CI** — `tests/` (pytest) covers the sync engine and drives the Sync tab offscreen (table contents, Copy / Delete buttons, Sync + Convert dialog, drive light). GitHub Actions runs it on every push and PR to `main`.
+
 ### Fixed
 - **Sync — move detection never matched** — `DELETED` findings were created without a size (defaulted to 0), but `_detect_moves` matches on `(filename, size)`, so a moved file always showed up as DELETED + NEW and was copied again instead of being duplicated from the existing USB copy. The size is now taken from the tracker entry.
 - **Sync — same filename + size in several folders treated as ambiguous** — when several candidates match, the one sharing the most trailing folder names with the old path wins (e.g. `…/Pads/x.wav` → `…/Pads/x.wav`, not `…/Rhythmic/x.wav`). A true tie is still left unpaired.

@@ -1,0 +1,21 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    # macOS matches where the app runs (PyQt6 + QtMultimedia wheels work out of the box)
+    runs-on: macos-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      # aubio / unidecode / pypinyin are imported lazily and not needed by the tests
+      - run: uv pip install "PyQt6>=6.4" "pytest>=8"
+      - run: uv run --no-project python -m pytest -q

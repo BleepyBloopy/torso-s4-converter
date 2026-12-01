@@ -214,16 +214,20 @@ torso-s4-converter/
 ├── config.json        ← edit this to change paths and thresholds
 ├── .s4_sync.json      ← sync tracker DB (auto-created, gitignored)
 ├── requirements.txt
+├── requirements-dev.txt ← + pytest
 ├── CHANGELOG.md
 ├── README.md
-└── s4converter/
-    ├── config.py      ← loads config.json, holds internal constants
-    ├── cache.py       ← ProbeCache + FolderMarkers
-    ├── core.py        ← scan and apply logic (UI-agnostic)
-    ├── sync.py        ← SyncTracker + Mac→USB sync logic (Tab 0)
-    ├── cli.py         ← command-line interface
-    └── gui.py         ← PyQt6 graphical interface
+├── s4converter/
+│   ├── config.py      ← loads config.json, holds internal constants
+│   ├── cache.py       ← ProbeCache + FolderMarkers
+│   ├── core.py        ← scan and apply logic (UI-agnostic)
+│   ├── sync.py        ← SyncTracker + Mac→USB sync logic (Tab 1)
+│   ├── cli.py         ← command-line interface
+│   └── gui.py         ← PyQt6 graphical interface
+└── tests/             ← pytest suite (runs offscreen; CI on every push)
 ```
+
+**Running the tests:** `uv pip install -r requirements-dev.txt && uv run python -m pytest -q`. They use temporary folders only — your tracker, config and USB are never touched.
 
 ---
 

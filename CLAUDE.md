@@ -25,9 +25,13 @@ uv run python -m s4converter.cli --dry-run        # Preview only, no changes
 uv run python -m s4converter.cli --phases 1,4     # Run specific phases only
 uv run python -m s4converter.cli --full-scan      # Ignore folder markers, re-scan everything
 uv run python -m s4converter.cli --report         # Export CSV + Markdown library report
+
+# Tests (offscreen Qt; never touches the real tracker, config pairs or USB)
+uv pip install -r requirements-dev.txt
+uv run python -m pytest -q
 ```
 
-No test suite exists. No build step.
+Tests live in `tests/` — `test_sync.py` (sync engine) and `test_gui_sync.py` (Sync tab driven offscreen: `QT_QPA_PLATFORM=offscreen`, modal dialogs answered via the `Dialogs` helper). The `pair` fixture in `conftest.py` monkeypatches `config.SYNC_DB_PATH` / `SYNC_PAIRS` / `SYNC_REPORTS_DIR` to a tmp dir. GitHub Actions (`.github/workflows/tests.yml`) runs the suite on every push/PR to `main` (macOS runner, PyQt6 + pytest only). Add a test for every behaviour change. No build step.
 
 ## Architecture
 
