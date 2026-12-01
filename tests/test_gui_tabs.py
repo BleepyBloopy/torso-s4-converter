@@ -77,3 +77,12 @@ def test_tabs_ordered_routine_first(win):
     titles = [win.tabs.tabText(i) for i in range(win.tabs.count())]
     assert titles == ["1. Sync", "2. Wav Format", "3. Name Cleanup", "4. Silence Remover",
                       "5. File Cleanup", "6. Fake Stereo to Mono", "7. BPM Detection"]
+
+
+def test_stopped_scan_says_stopped_not_scanning(win):
+    t = phase_tabs(win)[0]
+    t.count_label.setText("Scanning…")
+    t.on_scan_stopped()
+    assert t.count_label.text() == "Stopped"
+    assert not t.apply_btn.isEnabled()
+    assert t.table.placeholder.startswith("Scan stopped")

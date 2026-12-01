@@ -103,6 +103,8 @@ Tabs are ordered by observed usage (USB folder markers + cache, 2026-12-01): 1â€
 - `mark_folder(folder, phase)`: touches `.s4_phase{N}` with current timestamp (explicit `os.utime` to override FAT32 rounding).
 - `invalidate(folder)`: removes all `.s4_phase{N}` files plus the legacy `.s4_processed`.
 
+**Stopping:** `iter_files(..., stop_event=)` checks `core._stopped(stop_event)` once per folder; `parallel_ffprobe` cancels queued futures on stop. Every scan returns **before** writing folder markers when stopped (`if _stopped(stop_event): return findings`) â€” a stopped scan never checked all folders, so marking them would make later fast scans skip them forever. Keep this guard in any new scan. Tests: `tests/test_stop.py`. In the GUI, `PhaseTab.on_scan_stopped` shows "Stopped" + a placeholder; `_stopping` freezes progress updates and the bar goes indeterminate (`setRange(0, 0)`) while listing and while stopping.
+
 `iter_files` passes `phase` to `is_folder_clean` and calls `dirs.clear()` to stop descent into clean subtrees. `_propagate_ancestor_markers(base_dir, seed_folders, phase)` propagates markers up the ancestor chain after an all-clean pass, so the second scan of a large drive is near-instant at the top level.
 
 **`_invalidate_ancestors`** (`sync.py`): Called after every `apply_copy` that writes a file to USB. Walks from the file's parent directory up to the sync pair's USB root and calls `FolderMarkers.invalidate()` at each level. Ensures the next fast scan descends through newly populated directories instead of being blocked by stale ancestor markers.

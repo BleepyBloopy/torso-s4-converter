@@ -110,12 +110,19 @@ def is_hidden_or_appledouble(p: Path) -> bool:
     return p.name.startswith(".") or p.name.startswith("._")
 
 
+def _stopped(stop_event) -> bool:
+    return bool(stop_event is not None and stop_event.is_set())
+
+
 def iter_files(base_dir: Path, skip_clean_folders: bool = False,
                phase: Optional[int] = None,
                extensions: Optional[set] = None,
-               folder_cb: Optional[Callable[[str], None]] = None) -> Iterator[Path]:
+               folder_cb: Optional[Callable[[str], None]] = None,
+               stop_event=None) -> Iterator[Path]:
     base_dir = base_dir.resolve()
     for root, dirs, files in os.walk(base_dir):
+        if _stopped(stop_event):
+            return
         dirs[:] = [d for d in dirs if d not in config.EXCLUDED_FOLDER_NAMES
                    and not d.startswith(".")]
         root_path = Path(root)
@@ -207,8 +214,8 @@ def parallel_ffprobe(paths: List[Path], cache: Optional[ProbeCache],
 
     file_cb is called from the calling thread (not OS worker threads) to
     keep Qt signal emissions on the correct thread context.
-    stop_event is a threading.Event; when set, scanning stops after the
-    current chunk so the cache can be saved cleanly.
+    stop_event is a threading.Event; when set, queued probes are cancelled and
+    only the ones already running (≤ workers) finish, so Stop is near-instant.
     """
     results: List[Tuple[Path, Optional[AudioInfo]]] = []
     total = len(paths)
@@ -220,6 +227,10 @@ def parallel_ffprobe(paths: List[Path], cache: Optional[ProbeCache],
         with ThreadPoolExecutor(max_workers=workers) as ex:
             futures = {ex.submit(ffprobe, p, cache): p for p in chunk}
             for fut in as_completed(futures):
+                if _stopped(stop_event):
+                    for f in futures:   # drop queued probes; only the running ones finish
+                        f.cancel()
+                    break
                 p = futures[fut]
                 try:    info = fut.result()
                 except: info = None
@@ -333,13 +344,13 @@ def scan_phase_1(base_dir: Path, cache: ProbeCache, only_new: bool = False,
             file_cb(path)
 
     all_candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=1,
-                                     extensions=all_exts, folder_cb=_folder_cb))
+                                     extensions=all_exts, folder_cb=_folder_cb, stop_event=stop_event))
 
     if not all_candidates:
         # All leaf folders were already marked clean; iter_files skipped them all.
         # Propagate markers up to the first level below base_dir so the next fast
         # scan fires dirs.clear() at the top-level pair folders and returns in <1s.
-        if only_new and _visited_folders:
+        if only_new and _visited_folders and not _stopped(stop_event):
             _propagate_ancestor_markers(base_dir, set(_visited_folders), phase=1)
         return findings
 
@@ -381,6 +392,8 @@ def scan_phase_1(base_dir: Path, cache: ProbeCache, only_new: bool = False,
             ))
             folder_has_findings.add(path.parent)
 
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     visited_folders = {p.parent for p in all_candidates}
     clean_folders   = visited_folders - folder_has_findings
     if not folder_has_findings:
@@ -584,6 +597,8 @@ def scan_phase_2_all(base_dir: Path, only_new: bool = False,
             findings.append(finding)
             folders_with_findings.add(folder)
 
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in set(folders) - folders_with_findings:
         FolderMarkers.mark_folder(folder, phase=2)
     return findings
@@ -672,6 +687,8 @@ def scan_long_prefix(
         ))
         folders_with_findings.add(folder)
 
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in set(folders) - folders_with_findings:
         FolderMarkers.mark_folder(folder, phase=2)
     if progress_cb:
@@ -714,7 +731,7 @@ def scan_phase_3(base_dir: Path, only_new: bool = False,
                  ) -> List[Finding]:
     findings             = []
     folder_has_findings: set = set()
-    all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=3, extensions={".wav"}))
+    all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=3, extensions={".wav"}, stop_event=stop_event))
     total     = len(all_files)
     for i, path in enumerate(all_files):
         if stop_event and stop_event.is_set():
@@ -733,6 +750,8 @@ def scan_phase_3(base_dir: Path, only_new: bool = False,
                 extra={"suggestions": suggestions},
             ))
             folder_has_findings.add(path.parent)
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in all_files} - folder_has_findings:
         FolderMarkers.mark_folder(folder, phase=3)
     if progress_cb:
@@ -818,6 +837,8 @@ def scan_phase_8(
         ))
         folders_with_findings.add(folder)
 
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in set(folders) - folders_with_findings:
         FolderMarkers.mark_folder(folder, phase=8)
     findings.sort(key=lambda f: len(f.path.parts), reverse=True)
@@ -866,7 +887,7 @@ def scan_junk_files(
     findings             = []
     folder_has_findings: set = set()
     all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=9,
-                                extensions=JUNK_EXTENSIONS))
+                                extensions=JUNK_EXTENSIONS, stop_event=stop_event))
     total = len(all_files)
     for i, path in enumerate(all_files):
         if stop_event and stop_event.is_set():
@@ -889,6 +910,8 @@ def scan_junk_files(
                 extra={"ext": path.suffix.lower()},
             ))
             folder_has_findings.add(path.parent)
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in all_files} - folder_has_findings:
         FolderMarkers.mark_folder(folder, phase=9)
     if progress_cb:
@@ -1033,11 +1056,11 @@ def scan_phase_4(base_dir: Path, cache: ProbeCache, only_new: bool = False,
                  ) -> List[Finding]:
     findings             = []
     folder_has_findings: set = set()
-    candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=4, extensions={".wav"}))
+    candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=4, extensions={".wav"}, stop_event=stop_event))
     if not candidates:
         return findings
 
-    probe_results = parallel_ffprobe(candidates, cache, progress_cb=None, file_cb=file_cb, stop_event=stop_event)
+    probe_results = parallel_ffprobe(candidates, cache, progress_cb=progress_cb, file_cb=file_cb, stop_event=stop_event)
     stereo_files  = [p for p, info in probe_results if info is not None and info.channels == 2]
 
     max_bytes = config.ANALYSIS_MAX_SIZE_MB * 1024 * 1024 if config.ANALYSIS_MAX_SIZE_MB > 0 else None
@@ -1099,6 +1122,8 @@ def scan_phase_4(base_dir: Path, cache: ProbeCache, only_new: bool = False,
                    "max_diff_db": analysis.max_diff_db},
         ))
         folder_has_findings.add(path.parent)
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in candidates} - folder_has_findings:
         FolderMarkers.mark_folder(folder, phase=4)
     return findings
@@ -1203,7 +1228,7 @@ def scan_phase_5(base_dir: Path, cache: ProbeCache, only_new: bool = False,
                  ) -> List[Finding]:
     findings             = []
     folder_has_findings: set = set()
-    candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=5, extensions={".wav"}))
+    candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=5, extensions={".wav"}, stop_event=stop_event))
     if not candidates:
         return findings
 
@@ -1251,6 +1276,8 @@ def scan_phase_5(base_dir: Path, cache: ProbeCache, only_new: bool = False,
             extra={"lead": lead, "trail": trail, "duration": duration, "loop_hint": hint},
         ))
         folder_has_findings.add(path.parent)
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in candidates} - folder_has_findings:
         FolderMarkers.mark_folder(folder, phase=5)
     return findings
@@ -1424,7 +1451,7 @@ def scan_bpm_relabel(
     # Phase 10 is the marker ID for BPM relabel — distinct from phase 6 (BPM
     # detection) so the two scans don't interfere even though both are phase=6
     # in their Finding objects.
-    all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=10, extensions={".wav"}))
+    all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=10, extensions={".wav"}, stop_event=stop_event))
     total = len(all_files)
 
     # Pre-pass: collect BPM-range numbers from ALL files (size filter not applied)
@@ -1606,6 +1633,8 @@ def scan_bpm_relabel(
     findings = filtered
 
     # Mark every scanned folder that ended up with no findings.
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in all_files} - dirty_folders:
         FolderMarkers.mark_folder(folder, phase=10)
 
@@ -1622,13 +1651,13 @@ def scan_phase_6(base_dir: Path, cache: ProbeCache, only_new: bool = False,
     """Detect BPM for WAV files that appear to be rhythmic loops."""
     findings             = []
     folder_has_findings: set = set()
-    candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=6, extensions={".wav"}))
+    candidates = list(iter_files(base_dir, skip_clean_folders=only_new, phase=6, extensions={".wav"}, stop_event=stop_event))
     if not candidates:
         return findings
 
     # First pass: use cached probe data to filter by duration (fast)
     # Also skip files whose names already contain a BPM value.
-    probe_results = parallel_ffprobe(candidates, cache, progress_cb=None, file_cb=file_cb, stop_event=stop_event)
+    probe_results = parallel_ffprobe(candidates, cache, progress_cb=progress_cb, file_cb=file_cb, stop_event=stop_event)
     duration_candidates = [
         (p, info) for p, info in probe_results
         if info is not None
@@ -1686,6 +1715,8 @@ def scan_phase_6(base_dir: Path, cache: ProbeCache, only_new: bool = False,
         ))
         folder_has_findings.add(path.parent)
 
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in candidates} - folder_has_findings:
         FolderMarkers.mark_folder(folder, phase=6)
     return findings
@@ -1786,7 +1817,7 @@ def scan_phase_7(
     """Flag files with non-ASCII stems and suggest romanized alternatives."""
     findings             = []
     folder_has_findings: set = set()
-    all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=7, extensions={".wav"}))
+    all_files = list(iter_files(base_dir, skip_clean_folders=only_new, phase=7, extensions={".wav"}, stop_event=stop_event))
     total = len(all_files)
     for i, path in enumerate(all_files):
         if stop_event and stop_event.is_set():
@@ -1830,6 +1861,8 @@ def scan_phase_7(
         while ancestor != base_dir and ancestor not in dirty:
             dirty.add(ancestor)
             ancestor = ancestor.parent
+    if _stopped(stop_event):  # stopped early: unchecked folders must not be marked clean
+        return findings
     for folder in {p.parent for p in all_files} - dirty:
         FolderMarkers.mark_folder(folder, phase=7)
     if progress_cb:

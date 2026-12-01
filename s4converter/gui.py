@@ -689,6 +689,7 @@ class PhaseTab(QWidget):
         self.findings: List[core.Finding] = []
         self.thread: Optional[QThread] = None
         self._applying: bool = False
+        self._stopping: bool = False
         self._all_top: List[str] = []
         self._seen_top: set = set()     # folders we've seen at least one file from
         self._active_top: str = ""      # most recently seen top-level folder
@@ -799,8 +800,9 @@ class PhaseTab(QWidget):
 
         self._reset_scan_status()
         self.main_window.set_busy(True)
+        self._stopping = False
         self.progress.setVisible(True)
-        self.progress.setValue(0)
+        self.progress.setRange(0, 0)   # "busy" animation while the drive is being listed
         self._status.setVisible(True)
         self._current_file_label.setVisible(True)
         self.stop_btn.setVisible(True)
@@ -824,8 +826,8 @@ class PhaseTab(QWidget):
         self.thread.start()
 
     def on_progress(self, done: int, total: int):
-        if total > 0:
-            self.progress.setMaximum(total)
+        if total > 0 and not self._stopping:
+            self.progress.setRange(0, total)   # leaves the "busy" animation
             self.progress.setValue(done)
             if self._applying:
                 self.count_label.setText(f"{done:,} / {total:,} files")
@@ -859,8 +861,18 @@ class PhaseTab(QWidget):
         self._current_file_label.setVisible(False)
         self.stop_btn.setVisible(False)
         self.main_window.set_busy(False)
+        self._stopping = False
+        self.progress.setRange(0, 1)
         if self.main_window.cache:
             self.main_window.cache.save()
+        # Nothing from the stopped scan is shown or applied — say so instead of "Scanning…"
+        self.findings = []
+        self.table.set_findings([], self.row_builder)
+        self.count_label.setText("Stopped")
+        self.apply_btn.setEnabled(False)
+        self.table.set_placeholder(
+            "Scan stopped — nothing was changed.\n"
+            "Click  1. Scan  to start again. Files already analysed are remembered, so it goes faster.")
         self.main_window.log(f"[{self.title}] Scan stopped. Cache saved.")
 
     def on_error(self, msg: str):
@@ -876,8 +888,13 @@ class PhaseTab(QWidget):
     def _request_stop(self):
         if hasattr(self, 'worker'):
             self.worker.stop()
+            self._stopping = True
             self.stop_btn.setEnabled(False)
             self.stop_btn.setText("⏹ Stopping…")
+            self.progress.setRange(0, 0)   # busy animation: it's working, not frozen
+            self.count_label.setText(
+                "Stopping — finishing the current file…" if self._applying
+                else "Stopping — finishing the files in progress…")
             action = "apply" if self._applying else "scan"
             self.main_window.log(f"[{self.title}] Stop requested — finishing current file…" if self._applying else f"[{self.title}] Stop requested — finishing current batch…")
 
