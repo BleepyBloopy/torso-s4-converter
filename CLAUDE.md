@@ -31,7 +31,7 @@ uv pip install -r requirements-dev.txt
 uv run python -m pytest -q
 ```
 
-Tests live in `tests/` — `test_sync.py` (sync engine) and `test_gui_sync.py` (Sync tab driven offscreen: `QT_QPA_PLATFORM=offscreen`, modal dialogs answered via the `Dialogs` helper). The `pair` fixture in `conftest.py` monkeypatches `config.SYNC_DB_PATH` / `SYNC_PAIRS` / `SYNC_REPORTS_DIR` to a tmp dir. GitHub Actions (`.github/workflows/tests.yml`) runs the suite on every push/PR to `main` (macOS runner, PyQt6 + pytest only). Add a test for every behaviour change. No build step.
+Tests live in `tests/` — `test_sync.py` (sync engine) `test_gui_tabs.py` (tabs 2–7: numbered flow, verbs, empty-state text, locked-tab tooltips), and `test_gui_sync.py` (Sync tab driven offscreen: `QT_QPA_PLATFORM=offscreen`, modal dialogs answered via the `Dialogs` helper). The `pair` fixture in `conftest.py` monkeypatches `config.SYNC_DB_PATH` / `SYNC_PAIRS` / `SYNC_REPORTS_DIR` to a tmp dir. GitHub Actions (`.github/workflows/tests.yml`) runs the suite on every push/PR to `main` (macOS runner, PyQt6 + pytest only). Add a test for every behaviour change. No build step.
 
 ## Architecture
 
@@ -73,6 +73,8 @@ Tab 1 (Sync) is always enabled even before loading a drive. Tabs 2–7 require a
 ## Core patterns
 
 **scan/apply split:** Every phase has `scan_phase_N()` → `List[Finding]` and `apply_phase_N(finding)`. Scan is always read-only. GUI and CLI call them the same way.
+
+**Guided tab UI** (`gui.py`): `PhaseTab.__init__` takes `apply_label` (verb, e.g. "Convert Selected") and `finds` (what the scan looks for). Toolbar reads `1. Scan → 2. <apply_label>`; both tooltips are built from `finds`. `FindingsTable.placeholder` / `set_placeholder()` draw centred empty-state text in `paintEvent` when there are no rows: initially "Click 1. Scan to look for {finds}", "✓ All clean" after an empty scan (`on_scan_done`), "✓ Done" after `_prune_succeeded` empties the table. `FindingsTable._stretch_col` = the "Path" column (Stretch mode) if present, else the last section stretches; `resizeColumnsToContents()` at init keeps headers readable before the first scan. Shared styles `PRIMARY_BTN_STYLE` / `DANGER_BTN_STYLE` include `:disabled` rules (a bare background-color would keep disabled buttons coloured). Locked tabs get `MainWindow._LOCKED_TAB_TIP` as tab tooltip; on Load it becomes "Finds {finds}.". SyncTab: `_refresh_placeholder(blocked_reason)` (called from `_update_scan_buttons`) shows the blocking reason, the last result (`_empty_msg`), or what to click.
 
 **Post-apply table pruning** (`PhaseTab._prune_succeeded`): Called from both `on_apply_done` and `on_apply_stopped`. Computes `failed_ids = {id(f) for f in worker.failed_findings}` and `applied_ids = {id(f) for f in worker.findings}`, then keeps only findings that were either not applied (unchecked) or applied and failed. Rebuilds the table and updates the count label and Apply button. `_on_table_pruned()` is an empty hook; `NameCleanupTab` overrides it to refresh the Not BPM button state. `FileCleanupTab.on_apply_done` overrides the base without calling super, so it calls `_prune_succeeded()` explicitly.
 

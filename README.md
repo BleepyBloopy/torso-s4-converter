@@ -56,13 +56,13 @@ uv run python -m s4converter.gui
 
 1. Go to **Tab 1 — Sync**, click **1. Scan**, review findings, click **2. Copy Selected** (⚡ Sync + Convert does exactly these two steps for every row, then runs the Wav Format scan)
 2. Select your drive from the dropdown and click **Load** — the ● light next to the path is green when the drive/path is present, red when it isn't (re-checked every 2 s)
-3. Click into a processing tab and click **Scan**
+3. Click into a processing tab and click **1. Scan**. An empty table always tells you what to click next; locked tabs say "Load a drive first" on hover
 4. While scanning, a live progress panel shows completed folders (✓), the active folder with its full path, and the current file being scanned. A **⏹ Stop** button lets you exit gracefully after the current batch — the cache is saved automatically.
-5. Review findings in the table; uncheck anything you don't want to change. Tables with more than 5 000 findings show the first 5 000 rows — all findings are still included when you click Apply.
+5. Review findings in the table; uncheck anything you don't want to change. Tables with more than 5 000 findings show the first 5 000 rows — all findings are still included when you click the 2. button.
    - **Multi-select:** Shift-click or ⌘-click to highlight multiple rows, then click any checkbox to apply that state to all highlighted rows (or press Space to toggle).
    - **Skip Selected:** removes checked rows from the table without applying changes — useful for dismissing findings you've reviewed but don't want to act on.
 6. For the **Name Cleanup** tab (Tab 5) and **BPM Detection** tab (Tab 7), edit values inline if needed
-7. Click **Apply Selected** — a live `X / Y files` counter and current filename are shown while applying
+7. Click the tab's **2. …** button (e.g. **2. Convert Selected**, **2. Trim Selected**, **2. Rename Selected**) — a live `X / Y files` counter and current filename are shown while applying
 
 Leave the **Fast scan** checkbox on for fast scans. Uncheck it to force a full re-scan.
 

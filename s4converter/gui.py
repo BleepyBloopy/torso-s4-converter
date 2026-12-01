@@ -279,6 +279,20 @@ def _parse_size_for_sort(s: str) -> float:
     return n * multipliers.get(unit, 1.0)
 
 
+# One accent colour for the main action on each screen; disabled buttons must
+# look disabled (a plain background-color stylesheet would keep them blue).
+PRIMARY_BTN_STYLE = (
+    "QPushButton { background-color: #1e5a8a; color: white; padding: 6px 12px; }"
+    "QPushButton:disabled { background-color: rgba(128,128,128,0.18);"
+    " color: rgba(128,128,128,0.75); }"
+)
+DANGER_BTN_STYLE = (
+    "QPushButton { color: #e05a5a; padding: 6px 12px; }"
+    "QPushButton:disabled { color: rgba(128,128,128,0.75); }"
+)
+HINT_STYLE = "color: #888;"
+
+
 class FindingsTable(QTableWidget):
     """Table that displays findings with a checkbox per row."""
 
@@ -320,7 +334,15 @@ class FindingsTable(QTableWidget):
         self.setColumnCount(len(self.columns))
         self.setHorizontalHeaderLabels(self.columns)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.horizontalHeader().setStretchLastSection(True)
+        # The "Path" column (if any) takes the spare width; otherwise the last column does.
+        self._stretch_col = self.columns.index("Path") if "Path" in self.columns else None
+        if self._stretch_col is not None:
+            self.horizontalHeader().setSectionResizeMode(
+                self._stretch_col, QHeaderView.ResizeMode.Stretch)
+        else:
+            self.horizontalHeader().setStretchLastSection(True)
+        self.placeholder = ""   # shown centred in the empty table (see paintEvent)
+        self.resizeColumnsToContents()  # headers fully readable before the first scan
         self.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
@@ -332,6 +354,24 @@ class FindingsTable(QTableWidget):
         self.itemChanged.connect(self._on_item_changed)
 
     _PAGE_SIZE = 1000
+
+    def set_placeholder(self, text: str) -> None:
+        self.placeholder = text
+        self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.rowCount() == 0 and self.placeholder:
+            from PyQt6.QtGui import QPainter, QColor
+            p = QPainter(self.viewport())
+            p.setPen(QColor(136, 136, 136))
+            f = p.font()
+            f.setPointSize(f.pointSize() + 1)
+            p.setFont(f)
+            p.drawText(self.viewport().rect().adjusted(24, 0, -24, 0),
+                       Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       self.placeholder)
+            p.end()
 
     def set_findings(self, findings: List[core.Finding], row_builder):
         """row_builder(finding) -> list of strings (one per non-checkbox column)."""
@@ -378,8 +418,10 @@ class FindingsTable(QTableWidget):
             # explicitly in build_table and must not be overridden by content.
             max_w = max(120, int(self.viewport().width() * 0.35))
             hdr = self.horizontalHeader()
-            for col in range(self.columnCount() - 1):
-                if hdr.sectionResizeMode(col) == QHeaderView.ResizeMode.Fixed:
+            last = self.columnCount() - (0 if self._stretch_col is not None else 1)
+            for col in range(last):
+                if hdr.sectionResizeMode(col) in (QHeaderView.ResizeMode.Fixed,
+                                                  QHeaderView.ResizeMode.Stretch):
                     continue
                 self.resizeColumnToContents(col)
                 if self.columnWidth(col) > max_w:
@@ -635,8 +677,11 @@ class PhaseTab(QWidget):
     """Base class for a phase tab."""
 
     def __init__(self, main_window, phase_num: int, title: str, description: str,
-                 help_text: str = ""):
+                 help_text: str = "", apply_label: str = "Apply Selected",
+                 finds: str = "files that need attention"):
         super().__init__()
+        self.apply_label = apply_label
+        self.finds = finds
         self.main_window = main_window
         self.phase_num = phase_num
         self.title = title
@@ -658,10 +703,28 @@ class PhaseTab(QWidget):
         layout.addWidget(desc_label)
 
         toolbar = QHBoxLayout()
-        self.scan_btn = QPushButton("🔍 Scan")
+        self.scan_btn = QPushButton("1. Scan")
+        self.scan_btn.setStyleSheet("padding: 6px 12px;")
+        self.scan_btn.setToolTip(
+            f"Step 1: look through the drive for {finds}.\n"
+            f"Read-only: nothing changes until you click \"2. {apply_label}\"."
+        )
         self.scan_btn.clicked.connect(self.start_scan)
         toolbar.addWidget(self.scan_btn)
 
+        toolbar.addWidget(QLabel("→"))
+
+        self.apply_btn = QPushButton(f"2. {apply_label}")
+        self.apply_btn.setToolTip(
+            "Step 2: apply the change to the checked rows only.\n"
+            "Untick anything you want to keep as it is. Click 1. Scan first."
+        )
+        self.apply_btn.clicked.connect(self.start_apply)
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.setStyleSheet(PRIMARY_BTN_STYLE)
+        toolbar.addWidget(self.apply_btn)
+
+        toolbar.addSpacing(16)
         self.select_all_btn = QPushButton("Select All")
         self.select_all_btn.clicked.connect(lambda: self.table.select_all(True))
         toolbar.addWidget(self.select_all_btn)
@@ -681,18 +744,10 @@ class PhaseTab(QWidget):
         self.stop_btn.setStyleSheet("padding: 6px 12px;")
         toolbar.addWidget(self.stop_btn)
 
-        self.apply_btn = QPushButton("✓ Apply Selected")
-        self.apply_btn.clicked.connect(self.start_apply)
-        self.apply_btn.setEnabled(False)
-        self.apply_btn.setStyleSheet(
-            "background-color: #2c7a3d; color: white; padding: 6px 12px;"
-        )
-        toolbar.addWidget(self.apply_btn)
-
         if help_text:
             help_btn = QPushButton("ℹ")
             help_btn.setFixedWidth(32)
-            help_btn.setToolTip("Phase help & limits")
+            help_btn.setToolTip("How this tab works: what it detects, thresholds and limits")
             help_btn.clicked.connect(self._show_help)
             toolbar.addWidget(help_btn)
 
@@ -722,6 +777,7 @@ class PhaseTab(QWidget):
         layout.addWidget(self._current_file_label)
 
         self.table = self.build_table()
+        self.table.set_placeholder(f"Click  1. Scan  to look for {finds}.")
         layout.addWidget(self.table)
         layout.addWidget(self.table.make_pagination_bar(self))
 
@@ -790,8 +846,10 @@ class PhaseTab(QWidget):
         )
         if n == 0:
             msg = "0 findings — nothing to do in this pass."
+            self.table.set_placeholder(f"✓ All clean: no {self.finds} found.")
         else:
-            msg = f"{n} finding{'s' if n != 1 else ''} — review the table and apply as needed."
+            msg = (f"{n} finding{'s' if n != 1 else ''}. Review the table, untick anything "
+                   f"to keep, then click \"2. {self.apply_label}\".")
         self.apply_btn.setEnabled(n > 0)
         QMessageBox.information(self, f"{self.title} — Scan Complete", msg)
 
@@ -1012,6 +1070,8 @@ class PhaseTab(QWidget):
         self.table.set_findings(new_findings, self.row_builder)
         self.count_label.setText(f"{len(new_findings):,} findings")
         self.apply_btn.setEnabled(bool(new_findings))
+        if not new_findings:
+            self.table.set_placeholder("✓ Done. Click  1. Scan  to check again.")
         self._on_table_pruned()
 
     def _on_table_pruned(self):
@@ -1029,6 +1089,8 @@ class Phase1Tab(PhaseTab):
             main_window, 1, "Wav Format",
             "Convert non-WAV files and fix WAVs at wrong sample rate or bit depth "
             "→ 16-bit 48 kHz WAV in one pass.",
+            apply_label="Convert Selected",
+            finds="non-WAV files and WAVs at the wrong sample rate or bit depth",
             help_text=(
                 "Scans your entire sample library for two classes of audio problems:\n\n"
                 "1. Non-WAV files (MP3, AIFF, FLAC, M4A, OGG, WMA, ALAC, MP4 …)\n"
@@ -1074,6 +1136,8 @@ class FileCleanupTab(PhaseTab):
         super().__init__(
             main_window, 9, "File Cleanup",
             "Delete DAW-specific and unreadable files, then flatten unnecessary folder layers.",
+            apply_label="Clean Up Selected",
+            finds="junk files and unnecessary folder layers",
             help_text=(
                 "Two passes in one tab:\n\n"
                 "Junk Files — deletes files with extensions that the S-4 cannot use:\n"
@@ -1201,6 +1265,8 @@ class NameCleanupTab(PhaseTab):
         super().__init__(
             main_window, 7, "Name Cleanup",
             "Strip long shared prefixes, add missing 'bpm' labels, and romanize non-ASCII filenames.",
+            apply_label="Rename Selected",
+            finds="filenames that are too long, missing a 'bpm' label, or non-ASCII",
             help_text=(
                 f"Three name-related passes:\n\n"
                 f"Long Prefix — finds folders where files exceed the S-4's display limit\n"
@@ -1480,6 +1546,8 @@ class SilenceTab(PhaseTab):
         super().__init__(
             main_window, 5, "Silence Remover",
             "Trim leading and trailing silence from samples.",
+            apply_label="Trim Selected",
+            finds="samples with silence at the start or end",
             help_text=(
                 "Detects and removes leading/trailing silence from WAV files.\n\n"
                 f"Silence threshold: {config.SILENCE_THRESHOLD_DB} dBFS\n"
@@ -1518,6 +1586,8 @@ class StereoMonoTab(PhaseTab):
         super().__init__(
             main_window, 4, "Fake Stereo to Mono",
             "Convert fake-stereo files to mono. Saves ~50 % file size per converted file.",
+            apply_label="Convert to Mono",
+            finds="stereo files whose left and right channels are the same",
             help_text=(
                 "Detects 'fake stereo' files where L and R channels carry the same signal.\n\n"
                 "  • Dual mono (auto-selected): L−R diff ≤ −90 dBFS\n"
@@ -1580,6 +1650,8 @@ class Phase6Tab(PhaseTab):
             main_window, 6, "BPM Detection",
             "Detect BPM for rhythmic loops and optionally rename with a BPM prefix. "
             "One-shots and field recordings are filtered out automatically.",
+            apply_label="Add BPM to Names",
+            finds="loops without a BPM in their name",
             help_text=(
                 "Analyses WAV files to detect BPM using the aubio library. "
                 "Multiple filters prevent false positives on one-shots and recordings:\n\n"
@@ -1850,8 +1922,7 @@ class SyncTab(QWidget):
         self.sync_convert_btn = QPushButton("⚡ Sync + Convert")
         self.sync_convert_btn.clicked.connect(self.start_sync_and_convert)
         self.sync_convert_btn.setStyleSheet(
-            f"background-color: #1e5a8a; color: white; font-weight: bold; {btn_pad}"
-        )
+            PRIMARY_BTN_STYLE + "QPushButton { font-weight: bold; }")
         row1.addWidget(self.sync_convert_btn)
         sc_hint = QLabel("=  1. Scan  →  2. Copy all  →  Wav Format scan, in one click")
         sc_hint.setStyleSheet("color: #888;")
@@ -1924,7 +1995,7 @@ class SyncTab(QWidget):
         )
         self.delete_btn.clicked.connect(self.start_delete_old)
         self.delete_btn.setEnabled(False)
-        self.delete_btn.setStyleSheet(f"color: #e05a5a; {btn_pad}")
+        self.delete_btn.setStyleSheet(DANGER_BTN_STYLE)
         toolbar.addWidget(self.delete_btn)
         layout.addLayout(toolbar)
 
@@ -2070,9 +2141,23 @@ class SyncTab(QWidget):
         else:
             tip = ""
         prefix = f"⚠ {tip}\n\n" if tip else ""
+        self._refresh_placeholder(tip)
         self.scan_btn.setToolTip(prefix + self._SCAN_TIP)
         self.bootstrap_btn.setToolTip(prefix + self._BOOTSTRAP_TIP)
         self.sync_convert_btn.setToolTip(prefix + self._SYNC_CONVERT_TIP)
+
+    def _refresh_placeholder(self, blocked_reason: str = "") -> None:
+        """Empty-table text: what's blocking, the last result, or what to click."""
+        if blocked_reason:
+            text = f"⚠ {blocked_reason}"
+            if "Load" in blocked_reason:
+                text = "⚠ Load the drive first: pick it in the Drive box above and click Load."
+        else:
+            text = getattr(self, "_empty_msg", "") or (
+                "Click  ⚡ Sync + Convert  to copy new samples to the USB,\n"
+                "or  1. Scan  to review them first."
+            )
+        self.table.set_placeholder(text)
 
     def _refresh_pair_labels(self) -> None:
         tracker = self.main_window.sync_tracker
@@ -2168,8 +2253,11 @@ class SyncTab(QWidget):
         self.main_window.log(f"[Sync] Scan complete: {n} findings.")
         if n == 0:
             msg = "0 findings — already up to date."
+            self._empty_msg = "✓ Everything is in sync. Nothing to copy."
+            self._refresh_placeholder()
         else:
-            msg = f"{n} finding{'s' if n != 1 else ''} — review the table and copy as needed."
+            msg = (f"{n} finding{'s' if n != 1 else ''}. Review the table, then click "
+                   "\"2. Copy Selected\" (or \"🗑 Delete Old USB Copies\" for DELETED rows).")
         QMessageBox.information(self, "Sync — Scan Complete", msg)
 
     def _color_status_cells(self) -> None:
@@ -2348,6 +2436,9 @@ class SyncTab(QWidget):
         n = len(self.findings)
         self.count_label.setText(f"{n} findings" if n else "0 findings")
         self.apply_btn.setEnabled(bool(self.findings))
+        if not n:
+            self._empty_msg = "✓ Done. Click  1. Scan  to check again."
+            self._refresh_placeholder()
 
     # ------------------------------------------------------------------
     # Sync + Convert (chained operation)
@@ -2371,6 +2462,8 @@ class SyncTab(QWidget):
 
             if not to_copy and not n_del:
                 self.main_window.log("[Sync] Nothing to sync — already up to date.")
+                self._empty_msg = "✓ Everything is in sync. Nothing to copy."
+                self._refresh_placeholder()
                 self._switch_to_phase1()
                 return
 
@@ -2543,6 +2636,9 @@ class SyncTab(QWidget):
 # ============================================================================
 
 class MainWindow(QMainWindow):
+    _LOCKED_TAB_TIP = ("Locked until a drive is loaded.\n"
+                       "Pick the drive in the Drive box above and click Load.")
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Torso S-4 Sample Converter")
@@ -2603,9 +2699,7 @@ class MainWindow(QMainWindow):
 
         load_btn = QPushButton("Load")
         load_btn.clicked.connect(self.load_dir)
-        load_btn.setStyleSheet(
-            "background-color: #1e5a8a; color: white; padding: 4px 10px;"
-        )
+        load_btn.setStyleSheet(PRIMARY_BTN_STYLE)
         top.addWidget(load_btn)
 
         self.incremental_chk = QCheckBox("Fast scan (skip unchanged folders)")
@@ -2647,6 +2741,7 @@ class MainWindow(QMainWindow):
         # SyncTab (index 0) is always enabled; processing tabs need a loaded drive
         for i in range(1, self.tabs.count()):
             self.tabs.setTabEnabled(i, False)
+            self.tabs.setTabToolTip(i, self._LOCKED_TAB_TIP)
         splitter.addWidget(self.tabs)
 
         self.log_view = QPlainTextEdit()
@@ -2731,6 +2826,9 @@ class MainWindow(QMainWindow):
 
         for i in range(self.tabs.count()):
             self.tabs.setTabEnabled(i, True)
+            tab = self.tabs.widget(i)
+            if isinstance(tab, PhaseTab):
+                self.tabs.setTabToolTip(i, f"Finds {tab.finds}.")
         self.report_btn.setEnabled(True)
         self.eject_btn.setEnabled(True)
         cache_root = self.cache.cache_file.parent
