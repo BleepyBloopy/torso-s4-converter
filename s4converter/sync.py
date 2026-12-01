@@ -48,12 +48,32 @@ class SyncFinding:
     moved_to_rel_path: Optional[str] = None
     moved_to_source_path: Optional[Path] = None   # new source path (exists)
     moved_to_usb_path: Optional[Path] = None       # where to put it on USB
+    # Populated only for 'deleted' status: an identical file (same name + size)
+    # that is still in source and already synced, i.e. the file was moved and
+    # its new location has already been copied. The USB copy at rel_path is
+    # then a leftover duplicate.
+    now_at_rel_path: Optional[str] = None
+    # Populated only for 'deleted' status — state of the old USB copy (usb_path):
+    #   'duplicate'  same size as the already-synced copy at the new location
+    #   'differs'    new-location copy exists but size differs (old copy was
+    #                probably processed by this app; the new copy is raw)
+    #   'only_copy'  exists, and no copy at a new location — the only one on USB
+    #   'missing'    no file at usb_path (already removed or renamed on USB)
+    old_usb_state: Optional[str] = None
     selected: bool = field(default=True, init=False)
 
     def __post_init__(self) -> None:
         # Deletions start unchecked — require explicit confirmation
         if self.status == "deleted":
             self.selected = False
+
+
+OLD_USB_STATE_TEXT = {
+    "duplicate": "Old USB copy is an identical duplicate of the new copy — safe to delete",
+    "differs":   "Old USB copy differs from the new copy (probably processed by this app; the new copy is unprocessed)",
+    "only_copy": "Only copy on USB — source deleted and not found elsewhere",
+    "missing":   "Old USB copy not found (already removed or renamed) — deleting only clears the tracker entry",
+}
 
 
 def write_deleted_report(findings: List["SyncFinding"],
@@ -91,8 +111,13 @@ def write_deleted_report(findings: List["SyncFinding"],
             if folder != cur_folder:
                 cur_folder = folder
                 lines += ["", f"### {folder if folder != '.' else '(root)'}", ""]
-            on_usb = "on USB" if f.usb_path.exists() else "not on USB"
-            lines.append(f"- {Path(f.rel_path).name} ({on_usb})")
+            pair = pair_by_label(f.pair_label)
+            lines.append(f"- **{Path(f.rel_path).name}** — {OLD_USB_STATE_TEXT.get(f.old_usb_state or '', '')}")
+            lines.append(f"  - Old source: `{f.source_path}`")
+            lines.append(f"  - Old USB copy: `{f.usb_path}`")
+            if f.now_at_rel_path and pair:
+                lines.append(f"  - Moved to (source): `{pair['source'] / f.now_at_rel_path}`")
+                lines.append(f"  - New USB copy: `{pair['usb'] / f.now_at_rel_path}`")
         lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
@@ -211,6 +236,33 @@ def _walk_source(source: Path, stop_event=None) -> Dict[str, Tuple[float, int]]:
     return result
 
 
+def _pick_best_match(old_rel: str, candidates: List[str]) -> Optional[str]:
+    """Pick the candidate path that best matches old_rel.
+
+    One candidate → it. Several → the one sharing the most trailing path
+    components with old_rel (e.g. old 'A/Pads/x.wav' prefers 'B/Pads/x.wav'
+    over 'B/Rhythmic/x.wav'). A tie → None (genuinely ambiguous).
+    """
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        return None
+    old_parts = Path(old_rel).parts[::-1]
+
+    def score(rel: str) -> int:
+        n = 0
+        for a, b in zip(old_parts, Path(rel).parts[::-1]):
+            if a.lower() != b.lower():
+                break
+            n += 1
+        return n
+
+    scored = sorted(((score(c), c) for c in candidates), reverse=True)
+    if scored[0][0] > scored[1][0]:
+        return scored[0][1]
+    return None
+
+
 def _detect_moves(
     new_findings: List[SyncFinding],
     deleted_findings: List[SyncFinding],
@@ -220,7 +272,8 @@ def _detect_moves(
 
     Match heuristic: same filename (stem + ext) and same file size.
     Returns (kept_new, kept_deleted, moved).
-    Ambiguous matches (one-to-many) are left as new + deleted.
+    Several candidates → _pick_best_match (most shared trailing folders);
+    a true tie is left as new + deleted.
     """
     # Index new findings by (lowered filename, size) → list of findings
     new_by_key: Dict[Tuple[str, int], List[SyncFinding]] = {}
@@ -237,8 +290,9 @@ def _detect_moves(
         candidates = new_by_key.get(key, [])
         # Only treat as "moved" when there is exactly one unambiguous new match
         unabsorbed = [c for c in candidates if id(c) not in absorbed_new]
-        if len(unabsorbed) == 1:
-            n = unabsorbed[0]
+        best = _pick_best_match(d.rel_path, [c.rel_path for c in unabsorbed])
+        if best is not None:
+            n = next(c for c in unabsorbed if c.rel_path == best)
             absorbed_new.add(id(n))
             moved.append(SyncFinding(
                 status="moved",
@@ -256,6 +310,48 @@ def _detect_moves(
 
     kept_new = [f for f in new_findings if id(f) not in absorbed_new]
     return kept_new, kept_deleted, moved
+
+
+def _find_current_locations(
+    deleted_findings: List[SyncFinding],
+    source_files: Dict[str, Tuple[float, int]],
+) -> None:
+    """For deleted findings, set now_at_rel_path to the source file with the same
+    (filename, size) — i.e. the file was moved and already re-synced. Ties between
+    several candidates are broken by _pick_best_match."""
+    if not deleted_findings:
+        return
+    by_key: Dict[Tuple[str, int], List[str]] = {}
+    for rel, (_mtime, size) in source_files.items():
+        by_key.setdefault((Path(rel).name.lower(), size), []).append(rel)
+    for d in deleted_findings:
+        matches = by_key.get((Path(d.rel_path).name.lower(), d.size), [])
+        d.now_at_rel_path = _pick_best_match(d.rel_path, matches)
+
+
+def _classify_old_usb(deleted_findings: List[SyncFinding], pair_usb: Path) -> None:
+    """Set old_usb_state on each deleted finding (see SyncFinding)."""
+    for d in deleted_findings:
+        try:
+            old_size = d.usb_path.stat().st_size
+        except OSError:
+            d.old_usb_state = "missing"
+            continue
+        new_usb = pair_usb / d.now_at_rel_path if d.now_at_rel_path else None
+        try:
+            new_size = new_usb.stat().st_size if new_usb else None
+        except OSError:
+            new_size = None
+        if new_size is None:
+            d.old_usb_state = "only_copy"
+        elif new_size == old_size:
+            d.old_usb_state = "duplicate"
+        else:
+            d.old_usb_state = "differs"
+
+
+def pair_by_label(label: str) -> Optional[dict]:
+    return next((p for p in config.SYNC_PAIRS if p["label"] == label), None)
 
 
 def scan_all(
@@ -312,7 +408,9 @@ def scan_all(
             ))
 
         # Files previously tracked but no longer in source
-        for rel in tracker.all_rel_paths_for_pair(label):
+        # (size comes from the tracker entry — _detect_moves matches on
+        # (filename, size), so a missing size would make every move undetectable)
+        for rel, info in tracker.all_rel_paths_for_pair(label).items():
             if rel not in source_files:
                 deleted.append(SyncFinding(
                     status="deleted",
@@ -320,10 +418,13 @@ def scan_all(
                     rel_path=rel,
                     source_path=source / rel,
                     usb_path=usb / rel,
+                    size=int(info.get("size", 0)),
                 ))
 
         # Cross-reference new ↔ deleted to detect moves
         kept_new, kept_deleted, moved = _detect_moves(new_or_updated, deleted, usb)
+        _find_current_locations(kept_deleted, source_files)
+        _classify_old_usb(kept_deleted, usb)
 
         all_findings.extend(kept_new)
         all_findings.extend(moved)
@@ -426,14 +527,43 @@ def apply_delete_usb(finding: SyncFinding, tracker: SyncTracker) -> bool:
     """Remove a USB file whose source was deleted, and remove from tracker.
 
     Only called when the user explicitly selects a 'deleted' finding for removal.
+    Also removes the macOS AppleDouble sidecar (._name) and any folders left
+    empty (only hidden files such as .DS_Store / .s4_phase* markers), up to the
+    pair's USB root.
     """
     try:
         if finding.usb_path.exists():
             finding.usb_path.unlink()
+        sidecar = finding.usb_path.with_name("._" + finding.usb_path.name)
+        if sidecar.exists():
+            sidecar.unlink()
         tracker.remove(finding.pair_label, finding.rel_path)
-        return True
     except OSError:
         return False
+    pair = pair_by_label(finding.pair_label)
+    if pair:
+        _prune_empty_dirs(finding.usb_path.parent, pair["usb"])
+    return True
+
+
+def _prune_empty_dirs(folder: Path, root: Path) -> None:
+    """Remove folder and its ancestors (below root) while they hold only hidden files."""
+    root = Path(root)
+    folder = Path(folder)
+    while folder != root and root in folder.parents:
+        try:
+            entries = list(folder.iterdir())
+            if any(not e.name.startswith(".") or e.is_dir() for e in entries):
+                return
+            for e in entries:
+                e.unlink()
+            folder.rmdir()
+            sidecar = folder.parent / ("._" + folder.name)  # AppleDouble for the folder
+            if sidecar.is_file():
+                sidecar.unlink()
+        except OSError:
+            return
+        folder = folder.parent
 
 
 # ---------------------------------------------------------------------------
