@@ -7,6 +7,13 @@
 ### Added
 - **Drive presence light** — a green/red ● next to the drive path field shows whether the path currently exists (tooltip: "Drive connected" / "Drive not found"). Updates immediately when the path changes and re-checks every 2 s, so plugging in or ejecting the USB is reflected without clicking Load.
 - **Sync + Convert — deleted-source report** — when the scan finds files that were removed from the Mac source, a Markdown list is written to `sync_reports/deleted_sources_<timestamp>.md` (grouped by pair and folder, each marked on/not on USB) and the confirmation dialog gains a **View Deleted List** button that opens it and then re-shows the dialog. Nothing is deleted from the USB.
+- **Sync tab — full paths + Moved To + Note columns** — columns are now `Pair, Status, Size, Source Path, USB Path, Moved To (Source), Note`, all with full absolute paths (middle-elided so the root and filename stay visible; full text on hover). DELETED rows whose file still exists elsewhere in the source (same name + size) show where it moved. The Note column says what each row means — for DELETED rows, the state of the old USB copy: identical duplicate of the new copy / differs (probably processed by this app) / only copy on USB / already gone. The deleted-source report lists the same details.
+- **Sync tab — 🗑 Delete Old USB Copies button** — deletes the USB files of the checked DELETED rows (plus their `._` AppleDouble sidecars), clears them from the tracker, and removes folders left empty. The confirmation breaks the selection down by old-copy state. **Copy Selected now only copies** — it used to silently delete checked DELETED rows too.
+- **Sync tab — clearer toolbar** — two rows: `⚡ Sync + Convert` (with an inline "= ① Scan → ② Copy all → Wav Format scan" caption) and the Setup buttons on top; the same steps as individual buttons (`① Scan → ② Copy Selected`, Delete, Select All/None) below, all with matching button sizes. Every button has a tooltip explaining what it does and how it relates to Sync + Convert.
+
+### Fixed
+- **Sync — move detection never matched** — `DELETED` findings were created without a size (defaulted to 0), but `_detect_moves` matches on `(filename, size)`, so a moved file always showed up as DELETED + NEW and was copied again instead of being duplicated from the existing USB copy. The size is now taken from the tracker entry.
+- **Sync — same filename + size in several folders treated as ambiguous** — when several candidates match, the one sharing the most trailing folder names with the old path wins (e.g. `…/Pads/x.wav` → `…/Pads/x.wav`, not `…/Rhythmic/x.wav`). A true tie is still left unpaired.
 
 ---
 

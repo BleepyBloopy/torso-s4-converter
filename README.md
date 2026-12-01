@@ -54,7 +54,7 @@ uv run python -m s4converter.gui
 
 **Manual workflow:**
 
-1. Go to **Tab 1 — Sync**, click **Scan**, review findings, click **Copy Selected**
+1. Go to **Tab 1 — Sync**, click **① Scan**, review findings, click **② Copy Selected** (⚡ Sync + Convert does exactly these two steps for every row, then runs the Wav Format scan)
 2. Select your drive from the dropdown and click **Load** — the ● light next to the path is green when the drive/path is present, red when it isn't (re-checked every 2 s)
 3. Click into a processing tab and click **Scan**
 4. While scanning, a live progress panel shows completed folders (✓), the active folder with its full path, and the current file being scanned. A **⏹ Stop** button lets you exit gracefully after the current batch — the cache is saved automatically.
@@ -94,8 +94,8 @@ Copies new and updated files from Mac source folders to USB. The tracker (`.s4_s
 
 - **NEW** — file exists on source but was never synced
 - **UPDATED** — source file changed since last sync (different mtime or size)
-- **MOVED** — file disappeared from one source path, appeared at another with the same filename + size. Default action: duplicate the existing USB file to the new path (preserving any conversions), then ask whether to delete the old USB copy
-- **DELETED** — file removed from source; starts unchecked — never auto-deleted from USB. During **⚡ Sync + Convert**, these are also written to `sync_reports/deleted_sources_<timestamp>.md`; click **View Deleted List** in the confirmation dialog to open it
+- **MOVED** — file disappeared from one source path, appeared at another with the same filename + size (new path shown in the **Moved To** column). Default action: duplicate the existing USB file to the new path (preserving any conversions), then ask whether to delete the old USB copy
+- **DELETED** — file removed from source; starts unchecked — never auto-deleted from USB. If the same file (name + size) still exists elsewhere in the source, **Moved To** shows where, and **Note** says whether the old USB copy is an identical duplicate, differs (probably already processed by this app), is the only copy, or is already gone. Check the rows and click **🗑 Delete Old USB Copies** to remove them (folders left empty are removed too). **Copy Selected** never deletes. During **⚡ Sync + Convert**, these are also written to `sync_reports/deleted_sources_<timestamp>.md`; click **View Deleted List** in the confirmation dialog to open it
 
 Configure sync pairs in `config.json` under `sync_pairs`. Hover a pair label to see its full source → USB mapping. Use **Configure Pairs…** to add or edit pairs from within the app.
 

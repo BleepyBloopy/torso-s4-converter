@@ -364,6 +364,7 @@ class FindingsTable(QTableWidget):
 
             for col, value in enumerate(self._row_builder(f), start=1):
                 item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))  # full text on hover (cells are width-capped)
                 if col not in self._editable_cols:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.setItem(row, col, item)
@@ -1836,12 +1837,73 @@ class SyncTab(QWidget):
         layout.addWidget(self._pairs_area)
 
         # Toolbar
-        toolbar = QHBoxLayout()
+        # Two rows so the relationship is obvious:
+        #   row 1: ⚡ Sync + Convert (one click)  ·  setup buttons
+        #   row 2: the same steps done by hand: ① Scan → ② Copy Selected (+ Delete)
+        btn_pad = "padding: 6px 12px;"
 
-        self.scan_btn = QPushButton("🔍 Scan")
+        # --- Row 1: one-click + setup ---
+        row1 = QHBoxLayout()
+        self.sync_convert_btn = QPushButton("⚡ Sync + Convert")
+        self.sync_convert_btn.clicked.connect(self.start_sync_and_convert)
+        self.sync_convert_btn.setStyleSheet(
+            f"background-color: #1e5a8a; color: white; font-weight: bold; {btn_pad}"
+        )
+        row1.addWidget(self.sync_convert_btn)
+        sc_hint = QLabel("=  ① Scan  →  ② Copy all  →  Wav Format scan, in one click")
+        sc_hint.setStyleSheet("color: #888;")
+        row1.addWidget(sc_hint)
+        row1.addStretch()
+
+        row1.addWidget(QLabel("Setup:"))
+        self.configure_btn = QPushButton("Configure Pairs…")
+        self.configure_btn.setStyleSheet(btn_pad)
+        self.configure_btn.setToolTip(
+            "Choose which Mac folders sync to which USB folders (source → USB pairs).\n"
+            "Add, edit or remove pairs. Saved to config.json, takes effect immediately."
+        )
+        self.configure_btn.clicked.connect(self._open_pair_config)
+        row1.addWidget(self.configure_btn)
+
+        self.bootstrap_btn = QPushButton("Register Existing…")
+        self.bootstrap_btn.setStyleSheet(btn_pad)
+        self.bootstrap_btn.clicked.connect(self.start_bootstrap)
+        row1.addWidget(self.bootstrap_btn)
+        layout.addLayout(row1)
+
+        # --- Row 2: step by step ---
+        toolbar = QHBoxLayout()
+        step_lbl = QLabel("Step by step:")
+        step_lbl.setStyleSheet("color: #888;")
+        toolbar.addWidget(step_lbl)
+
+        self.scan_btn = QPushButton("① 🔍 Scan")
+        self.scan_btn.setStyleSheet(btn_pad)
         self.scan_btn.clicked.connect(self.start_scan)
         toolbar.addWidget(self.scan_btn)
 
+        toolbar.addWidget(QLabel("→"))
+
+        self.apply_btn = QPushButton("② ✓ Copy Selected")
+        self.apply_btn.setToolTip(self._COPY_TIP)
+        self.apply_btn.clicked.connect(self.start_copy)
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.setStyleSheet(btn_pad)
+        toolbar.addWidget(self.apply_btn)
+
+        self.delete_btn = QPushButton("🗑 Delete Old USB Copies")
+        self.delete_btn.setToolTip(
+            "Delete the USB copies of the checked DELETED rows (files no longer in "
+            "the Mac source) and clear them from the sync tracker.\n"
+            "Folders left empty are removed. Asks for confirmation first.\n"
+            "Sync + Convert never deletes anything."
+        )
+        self.delete_btn.clicked.connect(self.start_delete_old)
+        self.delete_btn.setEnabled(False)
+        self.delete_btn.setStyleSheet(f"color: #e05a5a; {btn_pad}")
+        toolbar.addWidget(self.delete_btn)
+
+        toolbar.addSpacing(16)
         self.select_all_btn = QPushButton("Select All")
         self.select_all_btn.clicked.connect(lambda: self.table.select_all(True))
         toolbar.addWidget(self.select_all_btn)
@@ -1859,40 +1921,6 @@ class SyncTab(QWidget):
         self.stop_btn.clicked.connect(self._request_stop)
         self.stop_btn.setVisible(False)
         toolbar.addWidget(self.stop_btn)
-
-        self.apply_btn = QPushButton("✓ Copy Selected")
-        self.apply_btn.clicked.connect(self.start_copy)
-        self.apply_btn.setEnabled(False)
-        self.apply_btn.setStyleSheet(
-            "background-color: #2c7a3d; color: white; padding: 6px 12px;"
-        )
-        toolbar.addWidget(self.apply_btn)
-
-        self.sync_convert_btn = QPushButton("⚡ Sync + Convert")
-        self.sync_convert_btn.setToolTip(
-            "Scan for new files, copy them all to USB, then immediately run the "
-            "Wav Format scan so everything is ready in one step."
-        )
-        self.sync_convert_btn.clicked.connect(self.start_sync_and_convert)
-        self.sync_convert_btn.setStyleSheet(
-            "background-color: #1e5a8a; color: white; padding: 6px 12px;"
-        )
-        toolbar.addWidget(self.sync_convert_btn)
-
-        self.configure_btn = QPushButton("Configure Pairs…")
-        self.configure_btn.setToolTip("Add, edit, or remove source → USB sync pairs.")
-        self.configure_btn.clicked.connect(self._open_pair_config)
-        toolbar.addWidget(self.configure_btn)
-
-        self.bootstrap_btn = QPushButton("Register Existing…")
-        self.bootstrap_btn.setToolTip(
-            "One-time setup: if your USB already has files from a previous transfer, "
-            "scan source + USB to register what's already there. "
-            "New files added to the Mac after this point will appear on the next Scan."
-        )
-        self.bootstrap_btn.clicked.connect(self.start_bootstrap)
-        toolbar.addWidget(self.bootstrap_btn)
-
         layout.addLayout(toolbar)
 
         self.progress = QProgressBar()
@@ -1907,7 +1935,13 @@ class SyncTab(QWidget):
         self._current_file_label.setStyleSheet("color: #444; padding-left: 24px;")
         layout.addWidget(self._current_file_label)
 
-        self.table = FindingsTable(["Pair", "Status", "File / Path", "Size"])
+        self.table = FindingsTable(
+            ["Pair", "Status", "Size", "Source Path", "USB Path", "Moved To (Source)", "Note"]
+        )
+        # Full paths are long: elide in the middle so the root and filename stay
+        # visible (word-wrap off, otherwise Qt wraps at "/" and shows only line 1)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         layout.addWidget(self.table)
         layout.addWidget(self.table.make_pagination_bar(self))
 
@@ -1989,6 +2023,29 @@ class SyncTab(QWidget):
                 return True
         return False
 
+    _SCAN_TIP = (
+        "Step ①: compare the Mac source folders with the sync tracker and list\n"
+        "NEW / UPDATED / MOVED / DELETED files. Read-only — nothing is copied.\n"
+        "Sync + Convert runs this step for you."
+    )
+    _COPY_TIP = (
+        "Step ②: copy the checked NEW / UPDATED / MOVED rows to the USB.\n"
+        "DELETED rows are skipped — use 🗑 Delete Old USB Copies for those.\n"
+        "Sync + Convert runs this step for you on every row."
+    )
+    _SYNC_CONVERT_TIP = (
+        "One click for the whole flow:\n"
+        "  ① Scan  →  ② Copy every NEW / UPDATED / MOVED file  →  Wav Format scan\n"
+        "Same as Scan, Select All, Copy Selected, then Scan in the Wav Format tab.\n"
+        "Never deletes anything from the USB."
+    )
+    _BOOTSTRAP_TIP = (
+        "One-time setup: if your USB already has files from a previous transfer\n"
+        "(e.g. Carbon Copy Cloner), scan source + USB and mark the files already\n"
+        "on USB as synced, so they aren't copied again.\n"
+        "Files missing from USB stay unregistered and show up as NEW on the next Scan."
+    )
+
     def _update_scan_buttons(self) -> None:
         """Enable action buttons using the same gate as all other tabs:
         drive must be loaded AND USB must be reachable."""
@@ -2007,14 +2064,10 @@ class SyncTab(QWidget):
             tip = "USB drive not mounted."
         else:
             tip = ""
-        self.scan_btn.setToolTip(tip)
-        self.bootstrap_btn.setToolTip(tip or
-            "One-time setup: if your USB already has files from a previous transfer, "
-            "scan source + USB to register what's already there. "
-            "New files added to the Mac after this point will appear on the next Scan.")
-        self.sync_convert_btn.setToolTip(tip or
-            "Scan for new files, copy them all to USB, then immediately run the "
-            "Wav Format scan so everything is ready in one step.")
+        prefix = f"⚠ {tip}\n\n" if tip else ""
+        self.scan_btn.setToolTip(prefix + self._SCAN_TIP)
+        self.bootstrap_btn.setToolTip(prefix + self._BOOTSTRAP_TIP)
+        self.sync_convert_btn.setToolTip(prefix + self._SYNC_CONVERT_TIP)
 
     def _refresh_pair_labels(self) -> None:
         tracker = self.main_window.sync_tracker
@@ -2047,12 +2100,22 @@ class SyncTab(QWidget):
     # ------------------------------------------------------------------
 
     def _row_builder(self, f: sync.SyncFinding) -> list:
-        if f.status == "moved":
-            path_str = f"{f.rel_path}  →  {f.moved_to_rel_path}"
+        pair = sync.pair_by_label(f.pair_label)
+        moved_to = ""
+        if f.status == "moved" and f.moved_to_source_path:
+            moved_to = str(f.moved_to_source_path)
+            note = f"Old USB copy will be duplicated to {f.moved_to_usb_path}"
+        elif f.status == "deleted":
+            if f.now_at_rel_path and pair:
+                moved_to = str(pair["source"] / f.now_at_rel_path)
+            note = sync.OLD_USB_STATE_TEXT.get(f.old_usb_state or "", "")
+        elif f.status == "new":
+            note = "Not on USB yet — will be copied"
         else:
-            path_str = f.rel_path
+            note = "Source changed — USB copy will be replaced"
         size_str = core.format_bytes(f.size) if f.size else "—"
-        return [f.pair_label, f.status.upper(), path_str, size_str]
+        return [f.pair_label, f.status.upper(), size_str, str(f.source_path),
+                str(f.usb_path), moved_to, note]
 
     # ------------------------------------------------------------------
     # Scan
@@ -2112,6 +2175,7 @@ class SyncTab(QWidget):
             item = self.table.item(row, 2)  # Status is col 2 (after ✓ and Pair)
             if item:
                 item.setForeground(QColor(color))
+        self._update_delete_btn()
 
     def _on_scan_stopped(self) -> None:
         self._set_running(False)
@@ -2128,30 +2192,82 @@ class SyncTab(QWidget):
             return
 
         new_upd = [f for f in selected if f.status in ("new", "updated", "moved")]
-        dels = [f for f in selected if f.status == "deleted"]
-
-        msg_parts = []
-        if new_upd:
-            msg_parts.append(f"Copy {len(new_upd)} file(s) to USB")
-        if dels:
-            msg_parts.append(
-                f"Delete {len(dels)} file(s) from USB "
-                "(source was deleted — cannot be undone)"
+        n_dels = len(selected) - len(new_upd)
+        if not new_upd:
+            QMessageBox.information(
+                self, "Nothing to Copy",
+                "Only DELETED rows are checked.\n"
+                "Use \"🗑 Delete Old USB Copies\" to remove them from the USB.",
             )
+            return
 
+        msg = f"Copy {len(new_upd)} file(s) to USB?"
+        if n_dels:
+            msg += (f"\n\n({n_dels} checked DELETED row(s) are skipped — "
+                    "use \"🗑 Delete Old USB Copies\" for those.)")
         reply = QMessageBox.question(
-            self, "Confirm Sync",
-            "\n".join(msg_parts) + "\n\nProceed?",
+            self, "Confirm Sync", msg,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        selected = new_upd
 
         def on_copy_done(ok: int, fail: int, duplicated: list) -> None:
             self._remove_copied_findings(selected)
             self._on_copy_done(ok, fail, duplicated)
 
         self._run_copy_worker(selected, on_done=on_copy_done)
+
+    def start_delete_old(self) -> None:
+        dels = [f for f in self.table.get_selected_findings() if f.status == "deleted"]
+        if not dels:
+            QMessageBox.information(
+                self, "Nothing Selected",
+                "Check one or more DELETED rows first (Select All, or tick / Space-key rows).",
+            )
+            return
+        from collections import Counter
+        c = Counter(f.old_usb_state for f in dels)
+        lines = [f"Delete the old USB copies of {len(dels)} file(s):", ""]
+        if c["duplicate"]:
+            lines.append(f"• {c['duplicate']} identical duplicate(s) of a newer synced copy — safe")
+        if c["differs"]:
+            lines.append(f"• {c['differs']} differ from the newer copy — the old one was probably "
+                         "processed by this app; the newer copy is unprocessed and will need "
+                         "processing again")
+        if c["only_copy"]:
+            lines.append(f"• {c['only_copy']} are the ONLY copy on USB (source deleted, "
+                         "not found elsewhere) — the sample will be gone from the S-4")
+        if c["missing"]:
+            lines.append(f"• {c['missing']} are already gone from USB — only the tracker "
+                         "entry is cleared")
+        lines += ["", "Folders left empty are removed too. This cannot be undone. Proceed?"]
+        reply = QMessageBox.question(
+            self, "Delete Old USB Copies", "\n".join(lines),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        def on_done(ok: int, fail: int, _dup: list) -> None:
+            self._remove_copied_findings(dels)
+            self._set_running(False)
+            self._refresh_pair_labels()
+            self.main_window.log(f"[Sync] Delete old USB copies: {ok} done, {fail} failed.")
+            msg = f"{ok} old USB cop{'y' if ok == 1 else 'ies'} deleted / cleared."
+            if fail:
+                msg += f"\n{fail} failed — check log, then Scan again."
+            QMessageBox.information(self, "Delete Complete", msg)
+
+        self._run_copy_worker(dels, on_done=on_done)
+
+    def _update_delete_btn(self) -> None:
+        self.delete_btn.setEnabled(
+            not getattr(self, "_running", False)
+            and any(f.status == "deleted" for f in self.findings)
+        )
 
     def _run_copy_worker(self, findings: list, on_done) -> None:
         tracker = self.main_window.sync_tracker
@@ -2414,6 +2530,7 @@ class SyncTab(QWidget):
         # After set_busy re-enables scan_btn, correct it based on USB mount state.
         if not running:
             self._update_scan_buttons()
+        self._update_delete_btn()
 
 
 # ============================================================================
