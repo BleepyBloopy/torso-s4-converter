@@ -22,7 +22,7 @@ import subprocess
 import unicodedata
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional, Tuple
@@ -1829,6 +1829,51 @@ def apply_phase_7(finding: Finding, new_name: str = "") -> bool:
         return True
     except OSError:
         return False
+
+
+# ============================================================================
+# Name Cleanup: chaining several renames of the same file
+# ============================================================================
+
+def link_name_findings(findings: List[Finding]) -> None:
+    """When one file has both a BPM Relabel (phase 6) and a Non-ASCII (phase 7)
+    finding, show the Non-ASCII target as the final name (BPM label + romanized).
+
+    The original Non-ASCII target is kept in extra["own_target"] so it can be
+    restored if the BPM row is dismissed ("Not BPM").
+    """
+    relabel = {f.path: f for f in findings
+               if f.phase == 6 and f.extra.get("type") == "relabel"}
+    for f in findings:
+        if f.phase == 7 and f.path in relabel:
+            f.extra["own_target"] = f.target
+            f.target = romanize_stem(Path(relabel[f.path].target).stem)
+
+
+def apply_name_finding(finding: Finding, edited: str, renamed: dict) -> bool:
+    """Apply a BPM Relabel (phase 6) or Non-ASCII (phase 7) rename.
+
+    renamed maps original path -> current path for files already renamed
+    earlier in the same batch, so a second rename of the same file works on
+    its new name instead of failing on the old one. Updated on success.
+    For Non-ASCII, an unedited target is recomputed from the current name
+    (keeps a BPM label added earlier in the batch); a hand-edited name wins.
+    """
+    cur = renamed.get(finding.path, finding.path)
+    edited = (edited or "").strip()
+    if finding.phase == 7:
+        name = edited if edited and edited != finding.target else romanize_stem(cur.stem)
+        ok = apply_phase_7(replace(finding, path=cur), name)
+    elif finding.phase == 6:
+        name = edited or finding.target
+        ok = apply_phase_6(replace(finding, path=cur), name)
+    else:
+        raise ValueError(f"not a rename finding: phase {finding.phase}")
+    if ok:
+        if not name.endswith(cur.suffix):
+            name += cur.suffix
+        renamed[finding.path] = cur.with_name(name)
+    return ok
 
 
 # ============================================================================

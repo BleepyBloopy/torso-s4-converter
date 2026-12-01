@@ -16,6 +16,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      # aubio / unidecode / pypinyin are imported lazily and not needed by the tests
-      - run: uv pip install "PyQt6>=6.4" "pytest>=8"
+      # aubio is imported lazily and not needed by the tests (it needs special CFLAGS to build)
+      - run: uv pip install "PyQt6>=6.4" "unidecode>=1.3" "pypinyin>=0.48" "pytest>=8"
       - run: uv run --no-project python -m pytest -q

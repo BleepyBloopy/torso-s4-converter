@@ -1411,7 +1411,11 @@ class NameCleanupTab(PhaseTab):
             cache.mark_bpm_relabel_reviewed(f.path)
         cache.save()
         dismiss_ids = {id(f) for f in to_dismiss}
+        dismissed_paths = {f.path for f in to_dismiss}
         new_findings = [f for f in self.findings if id(f) not in dismiss_ids]
+        for f in new_findings:  # linked Non-ASCII rows no longer get the BPM label
+            if f.phase == 7 and f.path in dismissed_paths and "own_target" in f.extra:
+                f.target = f.extra.pop("own_target")
         self.findings = new_findings
         self.table.set_findings(new_findings, self.row_builder)
         self.count_label.setText(f"{len(new_findings):,} findings")
@@ -1466,6 +1470,7 @@ class NameCleanupTab(PhaseTab):
             phase_idx[0] = 1
             if not (stop_event and stop_event.is_set()):
                 findings += core.scan_phase_7(base_dir, only_new, cb, file_cb, stop_event)
+                core.link_name_findings(findings)  # same file: show BPM + romanized as one final name
             phase_idx[0] = 2
             if not (stop_event and stop_event.is_set()):
                 findings += core.scan_long_prefix(base_dir, only_new, cb, file_cb, stop_event)
@@ -1490,6 +1495,7 @@ class NameCleanupTab(PhaseTab):
         edit_map = {id(f): self.table.get_edit_value(f) for f in selected}
         log   = self.main_window.log
         cache = self.main_window.cache
+        renamed: dict = {}   # original path -> new path, for files renamed twice in this batch
 
         def apply_fn(finding):
             edited = edit_map.get(id(finding), "").strip()
@@ -1499,9 +1505,7 @@ class NameCleanupTab(PhaseTab):
                     override_prefix=edited or None,
                     log_cb=lambda msg: log(f"[{self.title}] {msg}"),
                 ))
-            if finding.phase == 6:
-                return core.apply_phase_6(finding, edited)
-            return core.apply_phase_7(finding, edited)
+            return core.apply_name_finding(finding, edited, renamed)
 
         self.main_window.set_busy(True)
         self._applying = True

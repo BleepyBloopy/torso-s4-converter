@@ -17,6 +17,7 @@
 - **Test suite + CI** — `tests/` (pytest) covers the sync engine and drives the Sync tab offscreen (table contents, Copy / Delete buttons, Sync + Convert dialog, drive light). GitHub Actions runs it on every push and PR to `main`.
 
 ### Fixed
+- **Name Cleanup — second rename of the same file failed** — a file with both a missing `bpm` label and non-ASCII characters (e.g. `112 Wang Wen - Long Xi 龙西 intro.wav`) got two rows. The BPM rename ran first, so the Non-ASCII row pointed at a name that no longer existed and failed; its target was also computed from the original name and would have dropped the BPM label. The Non-ASCII row now shows the final name (`112bpm Wang Wen Long Xi longxi intro`), and renames in one batch follow each other (`core.apply_name_finding`). Unticking the BPM row or clicking "Not BPM" falls back to the plain romanized name; a hand-edited name always wins.
 - **Sync — move detection never matched** — `DELETED` findings were created without a size (defaulted to 0), but `_detect_moves` matches on `(filename, size)`, so a moved file always showed up as DELETED + NEW and was copied again instead of being duplicated from the existing USB copy. The size is now taken from the tracker entry.
 - **Sync — same filename + size in several folders treated as ambiguous** — when several candidates match, the one sharing the most trailing folder names with the old path wins (e.g. `…/Pads/x.wav` → `…/Pads/x.wav`, not `…/Rhythmic/x.wav`). A true tie is still left unpaired.
 
