@@ -1818,12 +1818,15 @@ class SyncTab(QWidget):
         layout.setContentsMargins(8, 6, 8, 6)
 
         desc = QLabel(
-            "Copy new and updated source files from Mac to USB.  "
-            "Files already converted or renamed by this app are never overwritten — "
-            "only genuinely new or changed source files are copied."
+            "<b>New samples on your Mac?</b> Click <b>⚡ Sync + Convert</b>. It copies them "
+            "to the USB and starts the Wav Format scan.<br>"
+            "<span style='color:#888'>Want to review first? Use <b>1. Scan</b>, tick rows, "
+            "then <b>2. Copy Selected</b>. Files you moved or deleted on the Mac show as "
+            "MOVED / DELETED, and <b>Delete Old USB Copies</b> cleans those up. "
+            "Hover any button for details.</span>"
         )
         desc.setWordWrap(True)
-        desc.setStyleSheet("color: #888; padding: 4px;")
+        desc.setStyleSheet("padding: 4px;")
         layout.addWidget(desc)
 
         # Per-pair status display — always shows source → USB paths
@@ -1839,7 +1842,7 @@ class SyncTab(QWidget):
         # Toolbar
         # Two rows so the relationship is obvious:
         #   row 1: ⚡ Sync + Convert (one click)  ·  setup buttons
-        #   row 2: the same steps done by hand: ① Scan → ② Copy Selected (+ Delete)
+        #   row 2: the same steps done by hand: 1. Scan → 2. Copy Selected; Cleanup on the right
         btn_pad = "padding: 6px 12px;"
 
         # --- Row 1: one-click + setup ---
@@ -1850,7 +1853,7 @@ class SyncTab(QWidget):
             f"background-color: #1e5a8a; color: white; font-weight: bold; {btn_pad}"
         )
         row1.addWidget(self.sync_convert_btn)
-        sc_hint = QLabel("=  ① Scan  →  ② Copy all  →  Wav Format scan, in one click")
+        sc_hint = QLabel("=  1. Scan  →  2. Copy all  →  Wav Format scan, in one click")
         sc_hint.setStyleSheet("color: #888;")
         row1.addWidget(sc_hint)
         row1.addStretch()
@@ -1877,31 +1880,19 @@ class SyncTab(QWidget):
         step_lbl.setStyleSheet("color: #888;")
         toolbar.addWidget(step_lbl)
 
-        self.scan_btn = QPushButton("① 🔍 Scan")
+        self.scan_btn = QPushButton("1. Scan")
         self.scan_btn.setStyleSheet(btn_pad)
         self.scan_btn.clicked.connect(self.start_scan)
         toolbar.addWidget(self.scan_btn)
 
         toolbar.addWidget(QLabel("→"))
 
-        self.apply_btn = QPushButton("② ✓ Copy Selected")
+        self.apply_btn = QPushButton("2. Copy Selected")
         self.apply_btn.setToolTip(self._COPY_TIP)
         self.apply_btn.clicked.connect(self.start_copy)
         self.apply_btn.setEnabled(False)
         self.apply_btn.setStyleSheet(btn_pad)
         toolbar.addWidget(self.apply_btn)
-
-        self.delete_btn = QPushButton("🗑 Delete Old USB Copies")
-        self.delete_btn.setToolTip(
-            "Delete the USB copies of the checked DELETED rows (files no longer in "
-            "the Mac source) and clear them from the sync tracker.\n"
-            "Folders left empty are removed. Asks for confirmation first.\n"
-            "Sync + Convert never deletes anything."
-        )
-        self.delete_btn.clicked.connect(self.start_delete_old)
-        self.delete_btn.setEnabled(False)
-        self.delete_btn.setStyleSheet(f"color: #e05a5a; {btn_pad}")
-        toolbar.addWidget(self.delete_btn)
 
         toolbar.addSpacing(16)
         self.select_all_btn = QPushButton("Select All")
@@ -1921,6 +1912,20 @@ class SyncTab(QWidget):
         self.stop_btn.clicked.connect(self._request_stop)
         self.stop_btn.setVisible(False)
         toolbar.addWidget(self.stop_btn)
+
+        toolbar.addSpacing(16)
+        toolbar.addWidget(QLabel("Cleanup:"))
+        self.delete_btn = QPushButton("🗑 Delete Old USB Copies")
+        self.delete_btn.setToolTip(
+            "Delete the USB copies of the checked DELETED rows (files no longer in "
+            "the Mac source) and clear them from the sync tracker.\n"
+            "Folders left empty are removed. Asks for confirmation first.\n"
+            "Sync + Convert never deletes anything."
+        )
+        self.delete_btn.clicked.connect(self.start_delete_old)
+        self.delete_btn.setEnabled(False)
+        self.delete_btn.setStyleSheet(f"color: #e05a5a; {btn_pad}")
+        toolbar.addWidget(self.delete_btn)
         layout.addLayout(toolbar)
 
         self.progress = QProgressBar()
@@ -2024,18 +2029,18 @@ class SyncTab(QWidget):
         return False
 
     _SCAN_TIP = (
-        "Step ①: compare the Mac source folders with the sync tracker and list\n"
+        "Step 1: compare the Mac source folders with the sync tracker and list\n"
         "NEW / UPDATED / MOVED / DELETED files. Read-only — nothing is copied.\n"
         "Sync + Convert runs this step for you."
     )
     _COPY_TIP = (
-        "Step ②: copy the checked NEW / UPDATED / MOVED rows to the USB.\n"
+        "Step 2: copy the checked NEW / UPDATED / MOVED rows to the USB.\n"
         "DELETED rows are skipped — use 🗑 Delete Old USB Copies for those.\n"
         "Sync + Convert runs this step for you on every row."
     )
     _SYNC_CONVERT_TIP = (
         "One click for the whole flow:\n"
-        "  ① Scan  →  ② Copy every NEW / UPDATED / MOVED file  →  Wav Format scan\n"
+        "  1. Scan  →  2. Copy every NEW / UPDATED / MOVED file  →  Wav Format scan\n"
         "Same as Scan, Select All, Copy Selected, then Scan in the Wav Format tab.\n"
         "Never deletes anything from the USB."
     )
@@ -2104,7 +2109,7 @@ class SyncTab(QWidget):
         moved_to = ""
         if f.status == "moved" and f.moved_to_source_path:
             moved_to = str(f.moved_to_source_path)
-            note = f"Old USB copy will be duplicated to {f.moved_to_usb_path}"
+            note = "Moved on the Mac. The existing USB copy (with any processing) will be copied to the new location"
         elif f.status == "deleted":
             if f.now_at_rel_path and pair:
                 moved_to = str(pair["source"] / f.now_at_rel_path)

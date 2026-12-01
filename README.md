@@ -54,7 +54,7 @@ uv run python -m s4converter.gui
 
 **Manual workflow:**
 
-1. Go to **Tab 1 — Sync**, click **① Scan**, review findings, click **② Copy Selected** (⚡ Sync + Convert does exactly these two steps for every row, then runs the Wav Format scan)
+1. Go to **Tab 1 — Sync**, click **1. Scan**, review findings, click **2. Copy Selected** (⚡ Sync + Convert does exactly these two steps for every row, then runs the Wav Format scan)
 2. Select your drive from the dropdown and click **Load** — the ● light next to the path is green when the drive/path is present, red when it isn't (re-checked every 2 s)
 3. Click into a processing tab and click **Scan**
 4. While scanning, a live progress panel shows completed folders (✓), the active folder with its full path, and the current file being scanned. A **⏹ Stop** button lets you exit gracefully after the current batch — the cache is saved automatically.
