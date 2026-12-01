@@ -2,6 +2,14 @@
 
 ---
 
+## [v8.10] – 2026-12-01
+
+### Added
+- **Drive presence light** — a green/red ● next to the drive path field shows whether the path currently exists (tooltip: "Drive connected" / "Drive not found"). Updates immediately when the path changes and re-checks every 2 s, so plugging in or ejecting the USB is reflected without clicking Load.
+- **Sync + Convert — deleted-source report** — when the scan finds files that were removed from the Mac source, a Markdown list is written to `sync_reports/deleted_sources_<timestamp>.md` (grouped by pair and folder, each marked on/not on USB) and the confirmation dialog gains a **View Deleted List** button that opens it and then re-shows the dialog. Nothing is deleted from the USB.
+
+---
+
 ## [v8.9] – 2026-08-09
 
 ### Added
