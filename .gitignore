@@ -7,3 +7,4 @@ __pycache__/
 .s4_processed
 .s4_sync.json
 .s4_sync.tmp
+sync_reports/

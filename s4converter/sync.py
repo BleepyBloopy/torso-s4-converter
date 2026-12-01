@@ -56,6 +56,48 @@ class SyncFinding:
             self.selected = False
 
 
+def write_deleted_report(findings: List["SyncFinding"],
+                         out_dir: Optional[Path] = None) -> Optional[Path]:
+    """Write a Markdown report listing 'deleted' findings (source gone, USB copy kept).
+
+    Returns the report path, or None if there are no deleted findings.
+    """
+    deleted = [f for f in findings if f.status == "deleted"]
+    if not deleted:
+        return None
+    out_dir = out_dir or config.SYNC_REPORTS_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    path = out_dir / f"deleted_sources_{now:%Y%m%d_%H%M%S}.md"
+
+    by_pair: Dict[str, List[SyncFinding]] = {}
+    for f in deleted:
+        by_pair.setdefault(f.pair_label, []).append(f)
+
+    lines = [
+        "# Deleted-source files",
+        "",
+        f"Generated {now:%Y-%m-%d %H:%M:%S}. {len(deleted)} file(s) were synced "
+        "before but no longer exist in the Mac source. They were **not** deleted "
+        "from the USB. Review them in the Sync tab and check the ones to remove.",
+        "",
+    ]
+    for label in sorted(by_pair):
+        items = sorted(by_pair[label], key=lambda f: f.rel_path.lower())
+        lines += [f"## {label} ({len(items)})", ""]
+        cur_folder = None
+        for f in items:
+            folder = str(Path(f.rel_path).parent)
+            if folder != cur_folder:
+                cur_folder = folder
+                lines += ["", f"### {folder if folder != '.' else '(root)'}", ""]
+            on_usb = "on USB" if f.usb_path.exists() else "not on USB"
+            lines.append(f"- {Path(f.rel_path).name} ({on_usb})")
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
 # ---------------------------------------------------------------------------
 # Sync tracker
 # ---------------------------------------------------------------------------

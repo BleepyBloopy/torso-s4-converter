@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Optional
 
 try:
-    from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal, QObject
+    from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal, QObject
     from PyQt6.QtGui import QFont, QTextCursor
     from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
     from PyQt6.QtWidgets import (
@@ -2254,15 +2254,35 @@ class SyncTab(QWidget):
                 return
 
             msg = f"Found {len(to_copy)} file(s) to copy to USB."
+            report_path = None
             if n_del:
+                try:
+                    report_path = sync.write_deleted_report(findings)
+                except OSError as e:
+                    self.main_window.log(f"[Sync] Could not write deleted report: {e}")
                 msg += f"\n{n_del} deleted-source finding(s) skipped (not auto-deleted)."
+                if report_path:
+                    self.main_window.log(f"[Sync] Deleted-source list: {report_path}")
+                    msg += "\nClick \"View Deleted List\" to see which files."
             msg += "\n\nCopy now, then run Wav Format scan?"
-            reply = QMessageBox.question(
-                self, "Sync + Convert",
-                msg,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            box = QMessageBox(self)
+            box.setWindowTitle("Sync + Convert")
+            box.setText(msg)
+            box.setStandardButtons(
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )
-            if reply != QMessageBox.StandardButton.Yes:
+            view_btn = None
+            if report_path:
+                view_btn = box.addButton("View Deleted List",
+                                         QMessageBox.ButtonRole.ActionRole)
+            while True:
+                box.exec()
+                if view_btn is not None and box.clickedButton() is view_btn:
+                    subprocess.run(["open", str(report_path)] if sys.platform == "darwin"
+                                   else ["xdg-open", str(report_path)], check=False)
+                    continue  # re-show the dialog
+                break
+            if box.clickedButton() is not box.button(QMessageBox.StandardButton.Yes):
                 self.apply_btn.setEnabled(bool(findings))
                 return
 
@@ -2445,6 +2465,16 @@ class MainWindow(QMainWindow):
         self.path_edit.textChanged.connect(self._sync_preset_combo)
         top.addWidget(self.path_edit, stretch=1)
 
+        # USB presence light: green when the path exists, red otherwise
+        self.drive_light = QLabel("●")
+        self.drive_light.setFixedWidth(20)
+        self.drive_light.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        top.addWidget(self.drive_light)
+        self.path_edit.textChanged.connect(lambda _: self._update_drive_light())
+        self._drive_light_timer = QTimer(self)
+        self._drive_light_timer.timeout.connect(self._update_drive_light)
+        self._drive_light_timer.start(2000)
+
         browse_btn = QPushButton("Browse…")
         browse_btn.clicked.connect(self.browse_dir)
         top.addWidget(browse_btn)
@@ -2510,6 +2540,15 @@ class MainWindow(QMainWindow):
 
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("No drive loaded.")
+
+    def _update_drive_light(self):
+        raw = self.path_edit.text().strip()
+        present = bool(raw) and Path(raw).expanduser().is_dir()
+        color = "#2ecc40" if present else "#e0322b"
+        self.drive_light.setStyleSheet(f"color: {color}; font-size: 18px;")
+        self.drive_light.setToolTip(
+            "Drive connected" if present else "Drive not found"
+        )
 
     def _load_default_dir(self):
         default = str(config.DEFAULT_BASE_DIR)

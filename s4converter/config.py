@@ -111,6 +111,7 @@ BPM_SKIP_FOLDER_HINTS = set(_u.get("bpm_skip_folder_hints", [
 
 # --- Sync pairs (Mac source → USB destination) ---
 SYNC_DB_PATH = Path(__file__).parent.parent / ".s4_sync.json"
+SYNC_REPORTS_DIR = Path(__file__).parent.parent / "sync_reports"
 
 _raw_pairs = _u.get("sync_pairs", [])
 SYNC_PAIRS = [
